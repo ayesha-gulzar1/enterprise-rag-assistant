@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Enterprise RAG Assistant</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #fff; --border: #e3e6ea; --text: #1d2330; --muted: #6b7280;
+    --accent: #2f5bea; --accent-soft: #eaf0ff; --ok: #138a52; --warn: #b7791f; --err: #c53030;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--text); background: var(--bg); }
+  .app { display: grid; grid-template-columns: 320px 1fr; height: 100vh; }
+  aside { background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+  aside header { padding: 18px 18px 10px; }
+  h1 { font-size: 17px; margin: 0; }
+  .sub { color: var(--muted); font-size: 12.5px; }
+  .section { padding: 10px 18px; }
+  label.small { font-size: 12px; color: var(--muted); display: block; margin-bottom: 4px; }
+  input[type=text], input[type=password] { width: 100%; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; font: inherit; font-size: 13px; }
+  .drop { border: 1.5px dashed #c5cbd3; border-radius: 8px; padding: 18px; text-align: center; color: var(--muted); font-size: 13px; cursor: pointer; transition: .15s; }
+  .drop.over, .drop:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+  .docs { flex: 1; overflow-y: auto; padding: 0 10px 12px; }
+  .doc { display: flex; gap: 8px; align-items: flex-start; padding: 8px; border-radius: 6px; }
+  .doc:hover { background: var(--bg); }
+  .doc .name { font-size: 13px; word-break: break-all; }
+  .doc .meta { font-size: 11.5px; color: var(--muted); }
+  .doc button { margin-left: auto; border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 15px; }
+  .doc button:hover { color: var(--err); }
+  .pill { font-size: 10.5px; padding: 1px 6px; border-radius: 9px; font-weight: 600; }
+  .ready { background: #e3f6ec; color: var(--ok); } .processing { background: #fdf3e1; color: var(--warn); } .failed { background: #fde8e8; color: var(--err); }
+  main { display: flex; flex-direction: column; min-height: 0; }
+  .messages { flex: 1; overflow-y: auto; padding: 28px max(24px, calc(50% - 400px)); }
+  .empty { color: var(--muted); text-align: center; margin-top: 18vh; }
+  .msg { margin-bottom: 22px; }
+  .msg.user .bubble { background: var(--accent); color: #fff; margin-left: auto; max-width: 75%; width: fit-content; }
+  .bubble { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 15px; }
+  .msg.user .bubble { border: 0; }
+  .bubble p { margin: 0 0 .6em; } .bubble p:last-child { margin: 0; }
+  .bubble ul { margin: .2em 0 .6em; padding-left: 1.3em; }
+  sup.cite { background: var(--accent-soft); color: var(--accent); border-radius: 4px; padding: 0 4px; font-size: 11px; cursor: pointer; font-weight: 600; }
+  .steps { font-size: 12px; color: var(--muted); margin: 0 0 6px 2px; }
+  .sources { margin-top: 10px; display: grid; gap: 8px; }
+  .source { border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; padding: 8px 10px; background: var(--panel); font-size: 13px; }
+  .source.flash { background: var(--accent-soft); }
+  .source .title { font-weight: 600; font-size: 12.5px; }
+  .source .title a { color: var(--accent); text-decoration: none; }
+  .source .snippet { color: #4b5563; margin-top: 3px; white-space: pre-wrap; max-height: 5.5em; overflow: hidden; }
+  form.ask { display: flex; gap: 10px; padding: 14px max(24px, calc(50% - 400px)) 22px; }
+  form.ask textarea { flex: 1; resize: none; padding: 11px 13px; border: 1px solid var(--border); border-radius: 10px; font: inherit; height: 48px; }
+  form.ask button { padding: 0 20px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font-weight: 600; cursor: pointer; }
+  form.ask button:disabled { opacity: .5; cursor: default; }
+  .scope { font-size: 12px; color: var(--muted); padding: 0 max(24px, calc(50% - 400px)); }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <header>
+      <h1>Enterprise RAG Assistant</h1>
+      <div class="sub">FastAPI · LangGraph · pgvector</div>
+    </header>
+    <div class="section">
+      <label class="small">Collection</label>
+      <input id="collection" type="text" value="default" />
+    </div>
+    <div class="section">
+      <label class="small">API key (only if the server sets API_KEY)</label>
+      <input id="apikey" type="password" placeholder="optional" />
+    </div>
+    <div class="section">
+      <div id="drop" class="drop">Drop files or click to upload<br /><small>PDF, DOCX, TXT, MD, CSV, HTML</small></div>
+      <input id="file" type="file" multiple hidden accept=".pdf,.docx,.txt,.md,.markdown,.csv,.json,.html" />
+    </div>
+    <div class="section" style="padding-bottom:4px"><label class="small">Documents: tick to limit the search to them</label></div>
+    <div id="docs" class="docs"></div>
+  </aside>
+
+  <main>
+    <div id="messages" class="messages">
+      <div class="empty" id="empty">Upload documents, then ask a question.<br />Every answer cites the passages it came from.</div>
+    </div>
+    <div class="scope" id="scope"></div>
+    <form class="ask" id="ask">
+      <textarea id="q" placeholder="Ask about your documents…" autofocus></textarea>
+      <button id="send">Ask</button>
+    </form>
+  </main>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const chatHistory = [];
+const selected = new Set();
+$("apikey").value = localStorage.getItem("ragApiKey") || "";
+$("apikey").onchange = (e) => { localStorage.setItem("ragApiKey", e.target.value); loadDocs(); };
+$("collection").onchange = () => { selected.clear(); loadDocs(); };
+
+const headers = (extra = {}) => {
+  const k = $("apikey").value.trim();
+  return k ? { ...extra, "X-API-Key": k } : extra;
+};
+const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// ---------- documents ----------
+async function loadDocs() {
+  const res = await fetch(`/api/documents?collection=${encodeURIComponent($("collection").value)}`, { headers: headers() });
+  if (!res.ok) { $("docs").innerHTML = `<div class="doc meta">Error ${res.status}</div>`; return; }
+  const docs = await res.json();
+  $("docs").innerHTML = docs.map((d) => `
+    <div class="doc">
+      <input type="checkbox" data-id="${d.id}" ${selected.has(d.id) ? "checked" : ""} ${d.status !== "ready" ? "disabled" : ""} />
+      <div>
+        <div class="name">${esc(d.filename)}</div>
+        <div class="meta"><span class="pill ${d.status}">${d.status}</span>
+          ${d.status === "ready" ? `${d.num_chunks} chunks${d.num_pages ? ` · ${d.num_pages} pages` : ""}` : ""}
+          ${d.error ? `<div title="${esc(d.error)}">${esc(d.error.slice(0, 80))}</div>` : ""}</div>
+      </div>
+      <button title="Delete" data-del="${d.id}">×</button>
+    </div>`).join("") || `<div class="doc meta">No documents yet.</div>`;
+  if (docs.some((d) => d.status === "processing")) setTimeout(loadDocs, 2000);
+  updateScope();
+}
+
+$("docs").addEventListener("click", async (e) => {
+  const del = e.target.dataset.del;
+  if (del && confirm("Delete this document and its embeddings?")) {
+    await fetch(`/api/documents/${del}`, { method: "DELETE", headers: headers() });
+    selected.delete(del); loadDocs();
+  }
+});
+$("docs").addEventListener("change", (e) => {
+  const id = e.target.dataset.id; if (!id) return;
+  e.target.checked ? selected.add(id) : selected.delete(id);
+  updateScope();
+});
+function updateScope() {
+  $("scope").textContent = selected.size ? `Searching ${selected.size} selected document(s)` : "";
+}
+
+async function upload(files) {
+  if (!files.length) return;
+  const fd = new FormData();
+  for (const f of files) fd.append("files", f);
+  fd.append("collection", $("collection").value);
+  $("drop").textContent = "Uploading…";
+  const res = await fetch("/api/documents", { method: "POST", body: fd, headers: headers() });
+  $("drop").innerHTML = "Drop files or click to upload<br /><small>PDF, DOCX, TXT, MD, CSV, HTML</small>";
+  if (!res.ok) alert((await res.json()).detail || `Upload failed (${res.status})`);
+  loadDocs();
+}
+const drop = $("drop");
+drop.onclick = () => $("file").click();
+$("file").onchange = (e) => { upload([...e.target.files]); e.target.value = ""; };
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); upload([...e.dataTransfer.files]); };
+
+// ---------- chat ----------
+function renderMarkdown(text) {
+  const lines = esc(text).split("\n");
+  let html = "", inList = false;
+  for (const raw of lines) {
+    const line = raw.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+    const m = line.match(/^\s*(?:[-*•]|\d+\.)\s+(.*)/);
+    if (m) { if (!inList) { html += "<ul>"; inList = true; } html += `<li>${m[1]}</li>`; continue; }
+    if (inList) { html += "</ul>"; inList = false; }
+    if (line.trim()) html += `<p>${line}</p>`;
+  }
+  if (inList) html += "</ul>";
+  return html.replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g, (_, g) =>
+    g.split(",").map((n) => `<sup class="cite" data-src="${n.trim()}">${n.trim()}</sup>`).join(""));
+}
+
+function addMessage(role, html) {
+  $("empty")?.remove();
+  const el = document.createElement("div");
+  el.className = `msg ${role}`;
+  el.innerHTML = `${role === "assistant" ? '<div class="steps"></div>' : ""}<div class="bubble">${html}</div>${role === "assistant" ? '<div class="sources"></div>' : ""}`;
+  $("messages").appendChild(el);
+  el.scrollIntoView({ block: "end" });
+  return el;
+}
+
+function renderSources(el, citations) {
+  el.querySelector(".sources").innerHTML = citations.map((c) => {
+    const href = `/api/documents/${c.document_id}/file${c.page ? `#page=${c.page}` : ""}`;
+    return `<div class="source" data-sid="${c.source_id}">
+      <div class="title">[${c.source_id}] <a href="${href}" target="_blank">${esc(c.filename)}</a>${c.page ? ` · p.${c.page}` : ""}</div>
+      <div class="snippet">${esc(c.snippet)}</div></div>`;
+  }).join("");
+}
+
+$("messages").addEventListener("click", (e) => {
+  const sid = e.target.dataset?.src; if (!sid) return;
+  const box = e.target.closest(".msg").querySelector(`.source[data-sid="${sid}"]`);
+  if (box) { box.scrollIntoView({ block: "center", behavior: "smooth" }); box.classList.add("flash"); setTimeout(() => box.classList.remove("flash"), 1200); }
+});
+
+const STEP_LABELS = { contextualize: "Understanding question", retrieve: "Searching documents", grade: "Checking relevance",
+  rewrite_query: "Rephrasing search", generate: "Writing answer", no_answer: "No relevant sources" };
+
+$("ask").onsubmit = async (e) => {
+  e.preventDefault();
+  const question = $("q").value.trim(); if (!question) return;
+  $("q").value = ""; $("send").disabled = true;
+  addMessage("user", esc(question));
+  const el = addMessage("assistant", "<p>…</p>");
+  const bubble = el.querySelector(".bubble"), steps = el.querySelector(".steps");
+  let answer = "";
+
+  try {
+    const res = await fetch("/api/chat/stream", {
+      method: "POST",
+      headers: headers({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ question, history: chatHistory.slice(-8), collection: $("collection").value,
+        document_ids: selected.size ? [...selected] : null }),
+    });
+    if (!res.ok) throw new Error((await res.json()).detail || res.statusText);
+    const reader = res.body.getReader(), dec = new TextDecoder();
+    let buf = "";
+    while (true) {
+      const { value, done } = await reader.read(); if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n\n")) >= 0) {
+        const block = buf.slice(0, i); buf = buf.slice(i + 2);
+        const event = block.match(/^event: (.*)$/m)?.[1];
+        const data = JSON.parse(block.match(/^data: (.*)$/m)?.[1] || "{}");
+        if (event === "step") steps.textContent = STEP_LABELS[data.node] || data.node;
+        if (event === "token") { answer += data.text; bubble.innerHTML = renderMarkdown(answer); }
+        if (event === "done") {
+          answer = data.answer; bubble.innerHTML = renderMarkdown(answer);
+          renderSources(el, data.citations);
+          steps.textContent = data.retrieval_attempts > 1 ? `Searched ${data.retrieval_attempts}×, last query: “${data.search_query}”` : "";
+        }
+        if (event === "error") throw new Error(data.detail);
+      }
+      el.scrollIntoView({ block: "end" });
+    }
+    chatHistory.push({ role: "user", content: question }, { role: "assistant", content: answer });
+  } catch (err) {
+    bubble.innerHTML = `<p style="color:var(--err)">Error: ${esc(String(err.message || err))}</p>`;
+  } finally {
+    $("send").disabled = false; $("q").focus();
+  }
+};
+$("q").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("ask").requestSubmit(); } });
+
+loadDocs();
+</script>
+</body>
+</html>
